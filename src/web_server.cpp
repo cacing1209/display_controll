@@ -36,6 +36,13 @@ bool takeU32(JsonVariantConst src, const char *key, uint32_t &dest) {
   return true;
 }
 
+bool takeU16(JsonVariantConst src, const char *key, uint16_t &dest) {
+  double raw = 0;
+  if (!takeNumber(src, key, 0, 65535, raw)) return false;
+  dest = static_cast<uint16_t>(raw);
+  return true;
+}
+
 bool takeU8(JsonVariantConst src, const char *key, uint8_t &dest) {
   double raw = 0;
   if (!takeNumber(src, key, 0, 255, raw)) return false;
@@ -51,7 +58,8 @@ bool takeBool(JsonVariantConst src, const char *key, bool &dest) {
 }
 
 void fillConfigJson(JsonObject obj, const AppConfig &cfg) {
-  obj["countdownMs"] = cfg.countdownMs;
+  obj["winTargetMs"] = cfg.winTargetMs;
+  obj["toleranceMs"] = cfg.toleranceMs;
   obj["marginTop"] = cfg.marginTop;
   obj["marginBottom"] = cfg.marginBottom;
   obj["marginLeft"] = cfg.marginLeft;
@@ -62,7 +70,8 @@ void fillConfigJson(JsonObject obj, const AppConfig &cfg) {
   obj["brightness"] = cfg.brightness;
   obj["colorIdle"] = cfg.colorIdle;
   obj["colorRun"] = cfg.colorRun;
-  obj["colorUrgent"] = cfg.colorUrgent;
+  obj["colorWin"] = cfg.colorWin;
+  obj["colorLose"] = cfg.colorLose;
   obj["textThickness"] = cfg.textThickness;
   obj["bgEnabled"] = cfg.bgEnabled;
   obj["colorBg"] = cfg.colorBg;
@@ -71,8 +80,9 @@ void fillConfigJson(JsonObject obj, const AppConfig &cfg) {
   // dipotong offset perataan panel, jadi UI nggak perlu tahu soal itu.
   obj["marginMaxX"] = MARGIN_MAX_X;
   obj["marginMaxY"] = MARGIN_MAX_Y;
-  obj["countdownMinMs"] = COUNTDOWN_MIN_MS;
-  obj["countdownMaxMs"] = COUNTDOWN_MAX_MS;
+  obj["targetMinMs"] = TARGET_MIN_MS;
+  obj["targetMaxMs"] = TARGET_MAX_MS;
+  obj["toleranceMaxMs"] = TOLERANCE_MAX_MS;
   obj["volumeMax"] = DF_VOLUME_MAX;
   obj["brightnessMin"] = BRIGHTNESS_MIN;
   obj["thicknessMin"] = TEXT_THICKNESS_MIN;
@@ -100,7 +110,8 @@ void handleConfigPost(AsyncWebServerRequest *request, JsonVariant &json) {
   AppConfig next = appConfig;
   JsonVariantConst src = json;
 
-  takeU32(src, "countdownMs", next.countdownMs);
+  takeU32(src, "winTargetMs", next.winTargetMs);
+  takeU16(src, "toleranceMs", next.toleranceMs);
   takeU8(src, "marginTop", next.marginTop);
   takeU8(src, "marginBottom", next.marginBottom);
   takeU8(src, "marginLeft", next.marginLeft);
@@ -111,7 +122,8 @@ void handleConfigPost(AsyncWebServerRequest *request, JsonVariant &json) {
   takeU8(src, "brightness", next.brightness);
   takeU32(src, "colorIdle", next.colorIdle);
   takeU32(src, "colorRun", next.colorRun);
-  takeU32(src, "colorUrgent", next.colorUrgent);
+  takeU32(src, "colorWin", next.colorWin);
+  takeU32(src, "colorLose", next.colorLose);
   takeU8(src, "textThickness", next.textThickness);
   takeBool(src, "bgEnabled", next.bgEnabled);
   takeU32(src, "colorBg", next.colorBg);
@@ -121,7 +133,8 @@ void handleConfigPost(AsyncWebServerRequest *request, JsonVariant &json) {
   const bool volumeChanged = next.dfVolume != appConfig.dfVolume;
   const bool brightnessChanged = next.brightness != appConfig.brightness;
 
-  // countdownMs baru efektif ronde berikutnya, nggak motong yang lagi jalan.
+  // Target & toleransi baru efektif ronde berikutnya (di-snapshot pas start),
+  // nggak ngubah aturan ronde yang lagi jalan.
   // Margin, warna & ketebalan langsung kepakai karena renderer baca appConfig
   // tiap frame.
   appConfig = next;

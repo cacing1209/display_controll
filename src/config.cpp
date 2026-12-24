@@ -81,18 +81,22 @@ const char *apSsid() {
 bool clampConfig(AppConfig &cfg) {
   bool changed = false;
 
-  // Pecahan detik dibuang: karena digambar dibulatin ke atas, sisa 50 ms bikin
-  // layar tunggu nampilin satu detik lebih banyak dari yang di-set.
-  if (cfg.countdownMs % 1000 != 0) {
-    cfg.countdownMs -= cfg.countdownMs % 1000;
+  // Resolusi target = centidetik, sama dengan yang tampil di layar.
+  if (cfg.winTargetMs % 10 != 0) {
+    cfg.winTargetMs -= cfg.winTargetMs % 10;
     changed = true;
   }
 
-  if (cfg.countdownMs < COUNTDOWN_MIN_MS) {
-    cfg.countdownMs = COUNTDOWN_MIN_MS;
+  if (cfg.winTargetMs < TARGET_MIN_MS) {
+    cfg.winTargetMs = TARGET_MIN_MS;
     changed = true;
-  } else if (cfg.countdownMs > COUNTDOWN_MAX_MS) {
-    cfg.countdownMs = COUNTDOWN_MAX_MS;
+  } else if (cfg.winTargetMs > TARGET_MAX_MS) {
+    cfg.winTargetMs = TARGET_MAX_MS;
+    changed = true;
+  }
+
+  if (cfg.toleranceMs > TOLERANCE_MAX_MS) {
+    cfg.toleranceMs = TOLERANCE_MAX_MS;
     changed = true;
   }
 
@@ -116,7 +120,8 @@ bool clampConfig(AppConfig &cfg) {
 
   changed |= clampColor(cfg.colorIdle);
   changed |= clampColor(cfg.colorRun);
-  changed |= clampColor(cfg.colorUrgent);
+  changed |= clampColor(cfg.colorWin);
+  changed |= clampColor(cfg.colorLose);
   changed |= clampU8(cfg.textThickness, TEXT_THICKNESS_MIN, TEXT_THICKNESS_MAX);
 
   // Background tanpa lantai warna: hitam itu nilai yang sah.
@@ -131,7 +136,8 @@ bool clampConfig(AppConfig &cfg) {
 void loadConfig(AppConfig &cfg) {
   prefs.begin(kPrefsNamespace, /*readOnly=*/true);
 
-  cfg.countdownMs = prefs.getULong("countdownMs", 300000UL);
+  cfg.winTargetMs = prefs.getULong("winTargetMs", TARGET_DEFAULT_MS);
+  cfg.toleranceMs = prefs.getUShort("toleranceMs", TOLERANCE_DEFAULT_MS);
   cfg.marginTop = prefs.getUChar("marginTop", 0);
   cfg.marginBottom = prefs.getUChar("marginBottom", 0);
   cfg.marginLeft = prefs.getUChar("marginLeft", 0);
@@ -142,7 +148,8 @@ void loadConfig(AppConfig &cfg) {
   cfg.brightness = prefs.getUChar("brightness", 150);
   cfg.colorIdle = prefs.getULong("colorIdle", COLOR_IDLE_DEFAULT);
   cfg.colorRun = prefs.getULong("colorRun", COLOR_RUN_DEFAULT);
-  cfg.colorUrgent = prefs.getULong("colorUrgent", COLOR_URGENT_DEFAULT);
+  cfg.colorWin = prefs.getULong("colorWin", COLOR_WIN_DEFAULT);
+  cfg.colorLose = prefs.getULong("colorLose", COLOR_LOSE_DEFAULT);
   cfg.textThickness = prefs.getUChar("thickness", TEXT_THICKNESS_MIN);
   cfg.bgEnabled = prefs.getBool("bgEnabled", false);
   cfg.colorBg = prefs.getULong("colorBg", COLOR_BG_DEFAULT);
@@ -156,7 +163,8 @@ void loadConfig(AppConfig &cfg) {
 void saveConfig(const AppConfig &cfg) {
   prefs.begin(kPrefsNamespace, /*readOnly=*/false);
 
-  prefs.putULong("countdownMs", cfg.countdownMs);
+  prefs.putULong("winTargetMs", cfg.winTargetMs);
+  prefs.putUShort("toleranceMs", cfg.toleranceMs);
   prefs.putUChar("marginTop", cfg.marginTop);
   prefs.putUChar("marginBottom", cfg.marginBottom);
   prefs.putUChar("marginLeft", cfg.marginLeft);
@@ -167,7 +175,8 @@ void saveConfig(const AppConfig &cfg) {
   prefs.putUChar("brightness", cfg.brightness);
   prefs.putULong("colorIdle", cfg.colorIdle);
   prefs.putULong("colorRun", cfg.colorRun);
-  prefs.putULong("colorUrgent", cfg.colorUrgent);
+  prefs.putULong("colorWin", cfg.colorWin);
+  prefs.putULong("colorLose", cfg.colorLose);
   prefs.putUChar("thickness", cfg.textThickness);
   prefs.putBool("bgEnabled", cfg.bgEnabled);
   prefs.putULong("colorBg", cfg.colorBg);

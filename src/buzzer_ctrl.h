@@ -2,13 +2,13 @@
 
 #include <Arduino.h>
 
-// Dijalanin non-blocking dari buzzerTick(), jadi countdown dan refresh panel
+// Dijalanin non-blocking dari buzzerTick(), jadi stopwatch dan refresh panel
 // nggak ketahan pas buzzer bunyi.
 enum class BuzzPattern : uint8_t {
-  START,      // timer mulai: 1 beep pendek
-  TICK,       // detik-detik terakhir: beep tipis
-  TIME_UP,    // waktu habis: 2 beep pendek + 1 panjang
-  GAME_OVER,  // distop paksa: 1 beep pendek + 1 panjang
+  PRESS,  // tombol ditekan buat mulai / reset: 1 beep pendek
+  STOP,   // stopwatch berhenti: 1 beep panjang (2 detik)
+  WIN,    // menang: beep cepat berulang
+  LOSE,   // kalah: 3 beep panjang
 };
 
 void buzzerInit();

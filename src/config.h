@@ -3,7 +3,8 @@
 #include <Arduino.h>
 
 struct AppConfig {
-  uint32_t countdownMs;
+  uint32_t winTargetMs;      // waktu berhenti yang dianggap menang, kelipatan 10 ms
+  uint16_t toleranceMs;      // selisih +/- yang masih dihitung menang
   uint8_t marginTop;
   uint8_t marginBottom;
   uint8_t marginLeft;
@@ -13,8 +14,9 @@ struct AppConfig {
   bool idleMusicEnabled;
   uint8_t brightness;        // 0-255, dipetakan ke setBrightness8()
   uint32_t colorIdle;        // 0xRRGGBB, angka di layar tunggu
-  uint32_t colorRun;         // 0xRRGGBB, countdown jalan
-  uint32_t colorUrgent;      // 0xRRGGBB, 10 detik terakhir
+  uint32_t colorRun;         // 0xRRGGBB, stopwatch jalan dan waktu berhenti
+  uint32_t colorWin;         // 0xRRGGBB, tulisan WIN
+  uint32_t colorLose;        // 0xRRGGBB, tulisan LOSE
   uint8_t textThickness;     // 1 = normal, 2 = tebal, 3 = ekstra tebal
   bool bgEnabled;            // false = background hitam (panel mati)
   uint32_t colorBg;          // 0xRRGGBB, cuma kepakai kalau bgEnabled
@@ -22,8 +24,13 @@ struct AppConfig {
 
 extern AppConfig appConfig;
 
-constexpr uint32_t COUNTDOWN_MIN_MS = 1000UL;
-constexpr uint32_t COUNTDOWN_MAX_MS = 5999000UL;  // 99:59, batas format MM:SS
+// Target menang dalam format SS:CC. Resolusi 10 ms = satu centidetik, sama
+// dengan yang kelihatan di layar. Batas atas = durasi maksimum stopwatch.
+constexpr uint32_t TARGET_MIN_MS = 10UL;
+constexpr uint32_t TARGET_MAX_MS = 60000UL;
+constexpr uint32_t TARGET_DEFAULT_MS = 10000UL;
+constexpr uint16_t TOLERANCE_MAX_MS = 1000;
+constexpr uint16_t TOLERANCE_DEFAULT_MS = 5;
 constexpr uint8_t DF_VOLUME_MAX = 30;
 constexpr uint8_t DF_TRACK_MIN = 1;
 // Lantai brightness biar display nggak bisa disetel gelap total lewat web.
@@ -43,7 +50,8 @@ constexpr uint32_t COLOR_BG_DEFAULT = 0x000000UL;
 
 constexpr uint32_t COLOR_IDLE_DEFAULT = 0x006E82UL;
 constexpr uint32_t COLOR_RUN_DEFAULT = 0xFFAA00UL;
-constexpr uint32_t COLOR_URGENT_DEFAULT = 0xFF1E00UL;
+constexpr uint32_t COLOR_WIN_DEFAULT = 0x00FF40UL;
+constexpr uint32_t COLOR_LOSE_DEFAULT = 0xFF1E00UL;
 
 // Password WPA2 = satu-satunya auth halaman settings, minimal 8 karakter.
 // Ganti sebelum dipakai di lapangan.

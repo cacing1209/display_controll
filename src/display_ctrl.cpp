@@ -29,9 +29,7 @@ constexpr uint16_t rgb565From(uint32_t rgb) {
                 static_cast<uint8_t>(rgb));
 }
 
-constexpr uint32_t kUrgentThresholdMs = 10000;
-
-// Cuma buat jalur fallback font classic (lihat drawCountdownLayout): font-nya
+// Cuma buat jalur fallback font classic (lihat drawTimeLayout): font-nya
 // nggak punya varian bold, jadi "tebal" dipalsuin dengan nge-print teks yang
 // sama beberapa kali digeser 1 px.
 struct BoldOffset {
@@ -45,10 +43,6 @@ constexpr uint8_t boldPasses(uint8_t thickness) {
 // Smear nambahin footprint teks, jadi ukuran & posisi ikut nambah.
 constexpr int16_t boldExtraW(uint8_t thickness) { return thickness >= 2 ? 1 : 0; }
 constexpr int16_t boldExtraH(uint8_t thickness) { return thickness >= 3 ? 1 : 0; }
-
-// ~20 fps. Yang berubah cuma digit detik, jadi lebih cepat cuma nambah beban
-// CPU; segini masih cukup rapat biar digit ganti bareng beep buzzer.
-constexpr unsigned long kRenderIntervalMs = 50;
 
 // Kotak area gambar setelah margin diterapkan.
 struct Box {
@@ -94,23 +88,52 @@ class ClippedMatrix : public MatrixPanel_I2S_DMA {
 
 ClippedMatrix *matrix = nullptr;
 
-// Cache layar idle, buat nentuin perlu redraw atau nggak.
-struct IdleSnapshot {
+enum class FrameKind : uint8_t { IDLE, RUN, FROZEN, WIN, LOSE };
+
+// Yang dibandingin buat nentuin perlu redraw: isi frame + semua setting yang
+// ngubah gambar. Waktu dibandingin per centidetik, resolusi yang kelihatan,
+// jadi frame stopwatch cuma digambar ulang kalau angkanya ganti.
+struct FrameKey {
   bool valid = false;
-  uint32_t countdownMs = 0;
+  FrameKind kind = FrameKind::IDLE;
+  uint32_t value = 0;
+  bool inverted = false;
   uint8_t marginTop = 0, marginBottom = 0, marginLeft = 0, marginRight = 0;
-  uint32_t colorIdle = 0;
+  uint32_t colorIdle = 0, colorRun = 0, colorWin = 0, colorLose = 0;
   uint8_t textThickness = 0;
   bool bgEnabled = false;
   uint32_t colorBg = 0;
 };
-IdleSnapshot lastIdle;
+FrameKey lastFrame;
 
-unsigned long lastRenderMs = 0;
+FrameKey makeKey(FrameKind kind, uint32_t ms, bool inverted) {
+  FrameKey k;
+  k.valid = true;
+  k.kind = kind;
+  k.value = ms / 10;
+  k.inverted = inverted;
+  k.marginTop = appConfig.marginTop;
+  k.marginBottom = appConfig.marginBottom;
+  k.marginLeft = appConfig.marginLeft;
+  k.marginRight = appConfig.marginRight;
+  k.colorIdle = appConfig.colorIdle;
+  k.colorRun = appConfig.colorRun;
+  k.colorWin = appConfig.colorWin;
+  k.colorLose = appConfig.colorLose;
+  k.textThickness = appConfig.textThickness;
+  k.bgEnabled = appConfig.bgEnabled;
+  k.colorBg = appConfig.colorBg;
+  return k;
+}
 
-// Selama masih aktif, displayIdle() nggak boleh nimpa frame terakhir ronde.
-bool finalHoldActive = false;
-unsigned long finalHoldUntilMs = 0;
+bool sameKey(const FrameKey &a, const FrameKey &b) {
+  return a.kind == b.kind && a.value == b.value && a.inverted == b.inverted &&
+         a.marginTop == b.marginTop && a.marginBottom == b.marginBottom &&
+         a.marginLeft == b.marginLeft && a.marginRight == b.marginRight &&
+         a.colorIdle == b.colorIdle && a.colorRun == b.colorRun && a.colorWin == b.colorWin &&
+         a.colorLose == b.colorLose && a.textThickness == b.textThickness &&
+         a.bgEnabled == b.bgEnabled && a.colorBg == b.colorBg;
+}
 
 Box currentBox() {
   Box b;
@@ -253,31 +276,68 @@ void drawSegTime(const Box &b, const SegLayout &L, const char *text, uint16_t co
   }
 }
 
-void drawCountdownLayout(const Box &b, const char *mmss, uint16_t color) {
+void drawTimeLayout(const Box &b, const char *text, uint16_t color) {
   SegLayout seg;
   if (segLayout(b, appConfig.textThickness, seg)) {
-    drawSegTime(b, seg, mmss, color);
+    drawSegTime(b, seg, text, color);
     return;
   }
 
   // Margin ekstrem, 7-segment nggak kebentuk lagi. Kalau font classic pun
   // kepotong clip box, biarin — masih lebih baik daripada layar kosong.
   const uint8_t size = (b.w >= textW(5, 2) && b.h >= textH(2)) ? 2 : 1;
-  drawOneLine(b, mmss, size, color);
+  drawOneLine(b, text, size, color);
 }
 
-uint16_t runningColor(uint32_t remainingMs) {
-  return rgb565From(remainingMs <= kUrgentThresholdMs ? appConfig.colorUrgent : appConfig.colorRun);
+uint16_t frameColor(FrameKind kind) {
+  switch (kind) {
+    case FrameKind::IDLE:
+      return rgb565From(appConfig.colorIdle);
+    case FrameKind::WIN:
+      return rgb565From(appConfig.colorWin);
+    case FrameKind::LOSE:
+      return rgb565From(appConfig.colorLose);
+    case FrameKind::RUN:
+    case FrameKind::FROZEN:
+      break;
+  }
+  return rgb565From(appConfig.colorRun);
 }
 
-// Detik dibulatkan ke ATAS: kalau dipotong ke bawah, angka awal (misal 05:00)
-// cuma nongol sekejap dan 00:00 nongol sedetik penuh sebelum waktunya habis.
-void formatTime(uint32_t ms, char *mmss, size_t mmssLen) {
-  const uint32_t totalSec = (ms + 999) / 1000;
-  const unsigned long mm = totalSec / 60;
-  const unsigned long ss = totalSec % 60;
+// "SS:CC": detik dan centidetik. Centidetik dipotong ke bawah, sama kayak
+// stopwatch biasa: 9,999 s tampil 09:99, bukan 10:00.
+void formatTime(uint32_t ms, char *sscc, size_t len) {
+  snprintf(sscc, len, "%02lu:%02lu", static_cast<unsigned long>(ms / 1000),
+           static_cast<unsigned long>((ms % 1000) / 10));
+}
 
-  snprintf(mmss, mmssLen, "%02lu:%02lu", mm, ss);
+// Ukuran font classic terbesar yang masih muat di kotak.
+uint8_t fitTextSize(const Box &b, size_t chars) {
+  for (uint8_t size = 4; size > 1; --size) {
+    if (b.w >= textW(chars, size) && b.h >= textH(size)) return size;
+  }
+  return 1;
+}
+
+// inverted = kotak penuh warna hasil, teks dilubangi (hitam). Dipakai buat
+// kedip WIN/LOSE.
+void drawResultText(const Box &b, FrameKind kind, bool inverted) {
+  const char *msg = kind == FrameKind::WIN ? "WIN" : "LOSE";
+  const uint16_t color = frameColor(kind);
+
+  if (inverted) matrix->fillRect(b.x, b.y, b.w, b.h, color);
+  drawOneLine(b, msg, fitTextSize(b, strlen(msg)), inverted ? 0 : color);
+}
+
+void drawFrameContent(const Box &b, FrameKind kind, uint32_t ms, bool inverted) {
+  if (kind == FrameKind::WIN || kind == FrameKind::LOSE) {
+    drawResultText(b, kind, inverted);
+    return;
+  }
+
+  char sscc[8];
+  formatTime(kind == FrameKind::IDLE ? 0 : ms, sscc, sizeof(sscc));
+  drawTimeLayout(b, sscc, frameColor(kind));
 }
 
 // Cuma ngisi area gambar: margin tetap hitam biar kelihatan sebagai bezel,
@@ -287,25 +347,30 @@ void drawBackground(const Box &b) {
   matrix->fillRect(b.x, b.y, b.w, b.h, rgb565From(appConfig.colorBg));
 }
 
-// bothBuffers=true buat frame diam (idle / freeze): kalau cuma satu buffer
-// keisi, layar balik ke frame lama begitu ada flip berikutnya.
-void renderFrame(uint32_t ms, uint16_t color, bool bothBuffers) {
-  char mmss[8];
-  formatTime(ms, mmss, sizeof(mmss));
-
+// Frame diam (idle / beku / hasil) digambar di dua buffer: kalau cuma satu
+// keisi, layar balik ke frame lama begitu ada flip berikutnya. Frame stopwatch
+// cukup satu buffer karena langsung ditimpa frame berikutnya.
+void renderFrame(FrameKind kind, uint32_t ms, bool inverted) {
+  const bool bothBuffers = kind != FrameKind::RUN;
   const Box box = currentBox();
   matrix->setClipBox(box);
 
-  matrix->clearScreen();
-  drawBackground(box);
-  drawCountdownLayout(box, mmss, color);
-  matrix->flipDMABuffer();
-
-  if (bothBuffers) {
+  for (uint8_t pass = 0; pass < (bothBuffers ? 2 : 1); ++pass) {
     matrix->clearScreen();
     drawBackground(box);
-    drawCountdownLayout(box, mmss, color);
+    drawFrameContent(box, kind, ms, inverted);
+    if (pass == 0) matrix->flipDMABuffer();
   }
+}
+
+// Cuma redraw kalau isi layar atau setting tampilannya beda dari frame
+// sebelumnya.
+void renderIfChanged(FrameKind kind, uint32_t ms, bool inverted) {
+  const FrameKey key = makeKey(kind, ms, inverted);
+  if (lastFrame.valid && sameKey(lastFrame, key)) return;
+
+  renderFrame(kind, ms, inverted);
+  lastFrame = key;
 }
 
 }  // namespace
@@ -333,54 +398,22 @@ void displayInit() {
 
 void displayIdle() {
   if (matrix == nullptr) return;
-
-  if (finalHoldActive) {
-    if (static_cast<long>(millis() - finalHoldUntilMs) < 0) return;
-    finalHoldActive = false;
-  }
-
-  if (lastIdle.valid && lastIdle.countdownMs == appConfig.countdownMs &&
-      lastIdle.marginTop == appConfig.marginTop && lastIdle.marginBottom == appConfig.marginBottom &&
-      lastIdle.marginLeft == appConfig.marginLeft && lastIdle.marginRight == appConfig.marginRight &&
-      lastIdle.colorIdle == appConfig.colorIdle &&
-      lastIdle.textThickness == appConfig.textThickness &&
-      lastIdle.bgEnabled == appConfig.bgEnabled && lastIdle.colorBg == appConfig.colorBg) {
-    return;
-  }
-
-  renderFrame(appConfig.countdownMs, rgb565From(appConfig.colorIdle), /*bothBuffers=*/true);
-
-  lastIdle.valid = true;
-  lastIdle.countdownMs = appConfig.countdownMs;
-  lastIdle.marginTop = appConfig.marginTop;
-  lastIdle.marginBottom = appConfig.marginBottom;
-  lastIdle.marginLeft = appConfig.marginLeft;
-  lastIdle.marginRight = appConfig.marginRight;
-  lastIdle.colorIdle = appConfig.colorIdle;
-  lastIdle.textThickness = appConfig.textThickness;
-  lastIdle.bgEnabled = appConfig.bgEnabled;
-  lastIdle.colorBg = appConfig.colorBg;
+  renderIfChanged(FrameKind::IDLE, 0, false);
 }
 
-void displayCountdown(uint32_t remainingMs) {
+void displayStopwatch(uint32_t elapsedMs) {
   if (matrix == nullptr) return;
-  if (millis() - lastRenderMs < kRenderIntervalMs) return;
-  lastRenderMs = millis();
-
-  lastIdle.valid = false;   // paksa idle digambar ulang pas balik ke IDLE
-  finalHoldActive = false;  // ronde baru jalan, hold ronde lalu dibatalin
-
-  renderFrame(remainingMs, runningColor(remainingMs), /*bothBuffers=*/false);
+  renderIfChanged(FrameKind::RUN, elapsedMs, false);
 }
 
-void displayFreezeFinal(uint32_t remainingMs) {
+void displayFrozenTime(uint32_t elapsedMs) {
   if (matrix == nullptr) return;
+  renderIfChanged(FrameKind::FROZEN, elapsedMs, false);
+}
 
-  lastIdle.valid = false;
-  renderFrame(remainingMs, runningColor(remainingMs), /*bothBuffers=*/true);
-
-  finalHoldActive = true;
-  finalHoldUntilMs = millis() + DISPLAY_FINAL_HOLD_MS;
+void displayResult(bool win, bool inverted) {
+  if (matrix == nullptr) return;
+  renderIfChanged(win ? FrameKind::WIN : FrameKind::LOSE, 0, inverted);
 }
 
 void displayApplyBrightness(uint8_t brightness) {

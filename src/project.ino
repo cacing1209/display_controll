@@ -1,12 +1,15 @@
-// ESP32 HUB75 P5 32x64 countdown timer + DFPlayer + web config.
+// ESP32 HUB75 P5 32x64 stopwatch game: tekan 1 = mulai, tekan 2 = berhenti,
+// tekan 3 = reset. Menang kalau berhenti di waktu target (diset dari web).
 // File ini cuma orkestrasi modul + transisi state machine.
+//
+// DFPlayer sementara nggak dipakai (dfInit/dfTick nggak dipanggil, modulnya
+// tetap ikut dikompilasi). Semua bunyi lewat buzzer.
 
 #include <Arduino.h>
 
 #include "buzzer_ctrl.h"
 #include "config.h"
 #include "debug.h"
-#include "dfplayer_ctrl.h"
 #include "display_ctrl.h"
 #include "pins.h"
 #include "state.h"
@@ -15,21 +18,32 @@
 namespace
 {
 
-  constexpr uint32_t kBuzzLastSeconds = 10;
+  // Fase hasil terakhir yang sudah diproses, biar bunyi WIN/LOSE cuma sekali
+  // per ronde, tepat saat layar pindah dari waktu ke WIN/LOSE.
+  ResultPhase lastPhase = ResultPhase::TIME;
 
-  // Detik yang terakhir dibunyiin, biar satu detik cuma dapat satu beep.
-  uint32_t lastBeepSec = 0;
-
-  void beepLastSeconds()
+  void enterStopped()
   {
-    // Dibulatin ke atas biar sama dengan angka yang lagi kelihatan di panel.
-    const uint32_t sec = (runtime.remainingMs + 999) / 1000;
-    if (sec == lastBeepSec)
-      return;
+    lastPhase = ResultPhase::TIME;
+    buzzerPlay(BuzzPattern::STOP);
+  }
 
-    lastBeepSec = sec;
-    if (sec > 0 && sec <= kBuzzLastSeconds)
-      buzzerPlay(BuzzPattern::TICK);
+  void renderStopped(unsigned long now)
+  {
+    bool inverted = false;
+    const ResultPhase phase = resultPhase(now, inverted);
+
+    if (phase == ResultPhase::TIME)
+    {
+      displayFrozenTime(runtime.elapsedMs);
+      return;
+    }
+
+    if (lastPhase == ResultPhase::TIME)
+      buzzerPlay(runtime.win ? BuzzPattern::WIN : BuzzPattern::LOSE);
+    lastPhase = phase;
+
+    displayResult(runtime.win, inverted);
   }
 
 } // namespace
@@ -42,60 +56,61 @@ void setup()
   triggerInit();
   buzzerInit();
   displayInit();
-  dfInit();
   webServerInit();
-
-  dfPlayIdleLoop();
 }
 
 void loop()
 {
-  dfTick();
   buzzerTick();
 
   const bool trigger = triggerPressed();
+  const unsigned long now = millis();
 
   switch (runtime.state)
   {
-  case TimerState::IDLE:
+  case GameState::IDLE:
     if (trigger)
     {
-      dfPlayVoice(DF_VOICE_START);
-      buzzerPlay(BuzzPattern::START);
-      timerStart(appConfig.countdownMs);
-      lastBeepSec = 0;
+      // Waktu mulai = tepi tekan tombol, bukan saat debounce selesai.
+      gameStart(runtime.btnPressMs);
+      buzzerPlay(BuzzPattern::PRESS);
     }
     break;
 
-  case TimerState::RUNNING:
+  case GameState::RUNNING:
     if (trigger)
     {
-      displayFreezeFinal(runtime.remainingMs);
-      timerStop();
-      buzzerPlay(BuzzPattern::GAME_OVER);
-      dfPlayIdleLoop();
+      gameStop(runtime.btnPressMs);
+      enterStopped();
     }
-    else if (timerTick())
+    else if (gameTick(now))
     {
-      displayFreezeFinal(0);
-      timerStop();
-      dfPlayVoice(DF_VOICE_TIME_UP);
-      // buzzerPlay(BuzzPattern::TIME_UP);
-      dfPlayIdleLoop();
+      enterStopped();
     }
-    else
+    break;
+
+  case GameState::STOPPED:
+    if (trigger || now - runtime.stoppedAtMs >= AUTO_RESET_MS)
     {
-      beepLastSeconds();
+      gameReset();
+      if (trigger)
+        buzzerPlay(BuzzPattern::PRESS);
+      else
+        buzzerStop();
     }
     break;
   }
 
-  if (runtime.state == TimerState::RUNNING)
+  switch (runtime.state)
   {
-    displayCountdown(runtime.remainingMs);
-  }
-  else
-  {
+  case GameState::IDLE:
     displayIdle();
+    break;
+  case GameState::RUNNING:
+    displayStopwatch(gameElapsedMs(now));
+    break;
+  case GameState::STOPPED:
+    renderStopped(now);
+    break;
   }
 }

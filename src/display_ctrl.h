@@ -2,17 +2,20 @@
 
 #include <Arduino.h>
 
-constexpr unsigned long DISPLAY_FINAL_HOLD_MS = 10000;
-
 void displayInit();
 
-// Layar tunggu: durasi yang lagi ke-arm. Cuma redraw kalau config berubah.
+// Layar tunggu: "00:00". Cuma redraw kalau config tampilan berubah.
 void displayIdle();
 
-// Countdown MM:SS. Aman dipanggil tiap loop(), throttle diurus di dalam.
-void displayCountdown(uint32_t remainingMs);
+// Stopwatch SS:CC (detik:centidetik). Aman dipanggil tiap loop(): cuma redraw
+// kalau angka centidetiknya ganti.
+void displayStopwatch(uint32_t elapsedMs);
 
-// Gambar frame terakhir ronde dan tahan selama DISPLAY_FINAL_HOLD_MS.
-void displayFreezeFinal(uint32_t remainingMs);
+// Waktu berhenti, diam. Aman dipanggil tiap loop().
+void displayFrozenTime(uint32_t elapsedMs);
+
+// WIN / LOSE, diam. inverted = teks gelap di atas kotak berwarna (buat kedip).
+// Aman dipanggil tiap loop().
+void displayResult(bool win, bool inverted);
 
 void displayApplyBrightness(uint8_t brightness);

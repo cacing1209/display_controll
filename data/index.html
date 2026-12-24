@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>P5 Countdown Timer</title>
+<title>P5 Stopwatch Game</title>
 <style>
   :root {
     --bg: #12151b;
@@ -75,14 +75,17 @@
 </head>
 <body>
 <main>
-  <h1>P5 Countdown Timer</h1>
+  <h1>P5 Stopwatch Game</h1>
   <p class="sub">Panel 64&times;32 &middot; setting tersimpan di ESP32</p>
 
   <section>
-    <h2>Waktu countdown</h2>
-    <label for="countdown">Durasi (MM:SS)</label>
-    <input type="text" id="countdown" inputmode="numeric" autocomplete="off" placeholder="05:00">
-    <p class="hint" id="countdownHint"></p>
+    <h2>Aturan menang</h2>
+    <label for="target">Waktu berhenti yang menang (SS:CC)</label>
+    <input type="text" id="target" inputmode="numeric" autocomplete="off" placeholder="10:00">
+    <p class="hint" id="targetHint"></p>
+    <label for="tolerance" style="margin-top:14px">Toleransi (ms, &plusmn;)</label>
+    <input type="number" id="tolerance" min="0" step="1">
+    <p class="hint" id="toleranceHint"></p>
   </section>
 
   <section>
@@ -107,7 +110,8 @@
     <div class="grid3">
       <div><label for="colorIdle">Layar tunggu</label><input type="color" id="colorIdle"></div>
       <div><label for="colorRun">Berjalan</label><input type="color" id="colorRun"></div>
-      <div><label for="colorUrgent">10 detik akhir</label><input type="color" id="colorUrgent"></div>
+      <div><label for="colorWin">WIN</label><input type="color" id="colorWin"></div>
+      <div><label for="colorLose">LOSE</label><input type="color" id="colorLose"></div>
     </div>
     <p class="hint">Warna terlalu gelap dinaikin otomatis biar angka tetap kebaca.</p>
     <label for="textThickness" style="margin-top:14px">Ketebalan angka</label>
@@ -153,10 +157,10 @@
 
 var limits = {};
 var els = {};
-['countdown','marginTop','marginBottom','marginLeft','marginRight',
+['target','tolerance','marginTop','marginBottom','marginLeft','marginRight',
  'dfVolume','idleTrack','idleMusicEnabled','dfVolumeVal','msg','save',
- 'countdownHint','marginHint','brightness','brightnessVal',
- 'colorIdle','colorRun','colorUrgent','textThickness','bgEnabled','colorBg']
+ 'targetHint','toleranceHint','marginHint','brightness','brightnessVal',
+ 'colorIdle','colorRun','colorWin','colorLose','textThickness','bgEnabled','colorBg']
   .forEach(function (id) { els[id] = document.getElementById(id); });
 
 els.dfVolume.addEventListener('input', function () {
@@ -168,33 +172,32 @@ els.brightness.addEventListener('input', function () {
 
 // Keyboard numerik di HP nggak punya tombol ':', jadi begitu field dikosongin
 // user kejebak nggak bisa ngetik ulang formatnya. Solusinya: user cukup ngetik
-// angka (MMSS), pemisahnya disisipin di sini.
+// angka (SSCC), pemisahnya disisipin di sini.
 function onlyDigits(text) { return text.replace(/\D/g, ''); }
 
-function maskDuration(digits) {
+function maskTime(digits) {
   var d = digits.slice(0, 4);
   if (d.length <= 2) return d;
   return d.slice(0, 2) + ':' + d.slice(2);
 }
 
-// Isi field selalu hasil mask, jadi tiap digit posisinya sudah pasti: MMSS.
+// Isi field selalu hasil mask, jadi tiap digit posisinya sudah pasti: SSCC.
 // Grup yang belum lengkap dianggap nol. null kalau field kosong.
 function fieldToMs() {
-  var d = onlyDigits(els.countdown.value);
+  var d = onlyDigits(els.target.value);
   if (!d) return null;
 
-  var mm = +d.slice(0, 2).padEnd(2, '0');
-  // Field bisa nampung "99" di posisi detik, mask nggak bisa nolak per-digit.
-  var ss = Math.min(59, +d.slice(2, 4).padEnd(2, '0'));
-  return mm * 60000 + ss * 1000;
+  var ss = +d.slice(0, 2).padEnd(2, '0');
+  var cc = +d.slice(2, 4).padEnd(2, '0');
+  return ss * 1000 + cc * 10;
 }
 
 // Reformat sambil ngetik tanpa bikin caret loncat ke ujung: posisi caret
 // disimpan sebagai "digit ke-berapa", terus dipetakan balik ke teks bermask.
-els.countdown.addEventListener('input', function () {
-  var el = els.countdown;
+els.target.addEventListener('input', function () {
+  var el = els.target;
   var digitsBefore = onlyDigits(el.value.slice(0, el.selectionStart)).length;
-  var masked = maskDuration(onlyDigits(el.value));
+  var masked = maskTime(onlyDigits(el.value));
   el.value = masked;
 
   var pos = 0;
@@ -208,17 +211,16 @@ els.countdown.addEventListener('input', function () {
 
 // Rapikan grup yang belum lengkap begitu selesai ngetik. Field kosong dibiarin
 // kosong biar user bisa clear lalu ketik ulang tanpa dilawan.
-els.countdown.addEventListener('blur', function () {
+els.target.addEventListener('blur', function () {
   var ms = fieldToMs();
-  if (ms !== null) els.countdown.value = formatDuration(ms);
+  if (ms !== null) els.target.value = formatTime(ms);
 });
 
-// Dibulatkan ke atas, sama persis kayak yang digambar di panel.
-function formatDuration(ms) {
-  var totalSec = Math.ceil(ms / 1000);
-  var mm = Math.floor(totalSec / 60);
-  var ss = totalSec % 60;
-  return String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0');
+// Sama persis kayak yang digambar di panel: detik:centidetik, dipotong ke bawah.
+function formatTime(ms) {
+  var ss = Math.floor(ms / 1000);
+  var cc = Math.floor((ms % 1000) / 10);
+  return String(ss).padStart(2, '0') + ':' + String(cc).padStart(2, '0');
 }
 
 // Config nyimpen warna sebagai angka 0xRRGGBB, <input type=color> maunya string.
@@ -234,7 +236,9 @@ els.bgEnabled.addEventListener('change', syncBgEnabled);
 
 function apply(cfg) {
   limits = cfg;
-  els.countdown.value = formatDuration(cfg.countdownMs);
+  els.target.value = formatTime(cfg.winTargetMs);
+  els.tolerance.value = cfg.toleranceMs;
+  els.tolerance.max = cfg.toleranceMaxMs;
   els.marginTop.value = cfg.marginTop;
   els.marginBottom.value = cfg.marginBottom;
   els.marginLeft.value = cfg.marginLeft;
@@ -249,15 +253,20 @@ function apply(cfg) {
   els.brightnessVal.textContent = cfg.brightness;
   els.colorIdle.value = toHex(cfg.colorIdle);
   els.colorRun.value = toHex(cfg.colorRun);
-  els.colorUrgent.value = toHex(cfg.colorUrgent);
+  els.colorWin.value = toHex(cfg.colorWin);
+  els.colorLose.value = toHex(cfg.colorLose);
   els.textThickness.value = String(cfg.textThickness);
   els.bgEnabled.checked = cfg.bgEnabled;
   els.colorBg.value = toHex(cfg.colorBg);
   syncBgEnabled();
 
-  els.countdownHint.textContent =
-    'Ketik angkanya aja, titik dua nyusul sendiri. Rentang ' +
-    formatDuration(cfg.countdownMinMs) + ' - ' + formatDuration(cfg.countdownMaxMs) + '.';
+  els.targetHint.textContent =
+    'Ketik angkanya aja, titik dua nyusul sendiri. 10:00 = 10 detik 00 centidetik. ' +
+    'Stopwatch jalan 00:00 sampai 60:00. Rentang ' +
+    formatTime(cfg.targetMinMs) + ' - ' + formatTime(cfg.targetMaxMs) + '.';
+  els.toleranceHint.textContent =
+    'Menang kalau berhenti di target \u00b1 toleransi. 0 = harus tepat di target ' +
+    '(1 centidetik = 10 ms). Maks ' + cfg.toleranceMaxMs + ' ms.';
   els.marginHint.textContent =
     'Margin 0 sudah pas di tengah. Kiri+kanan maks ' + cfg.marginMaxX +
     ' px, atas+bawah maks ' + cfg.marginMaxY + ' px. Lebih dari itu dipotong otomatis.';
@@ -282,13 +291,14 @@ function load() {
 els.save.addEventListener('click', function () {
   var ms = fieldToMs();
   if (ms === null) {
-    say('Waktu countdown masih kosong.', 'err');
-    els.countdown.focus();
+    say('Waktu target masih kosong.', 'err');
+    els.target.focus();
     return;
   }
 
   var body = {
-    countdownMs: ms,
+    winTargetMs: ms,
+    toleranceMs: num(els.tolerance),
     marginTop: num(els.marginTop),
     marginBottom: num(els.marginBottom),
     marginLeft: num(els.marginLeft),
@@ -299,7 +309,8 @@ els.save.addEventListener('click', function () {
     brightness: num(els.brightness),
     colorIdle: fromHex(els.colorIdle),
     colorRun: fromHex(els.colorRun),
-    colorUrgent: fromHex(els.colorUrgent),
+    colorWin: fromHex(els.colorWin),
+    colorLose: fromHex(els.colorLose),
     textThickness: num(els.textThickness),
     bgEnabled: els.bgEnabled.checked,
     colorBg: fromHex(els.colorBg)
