@@ -77,13 +77,16 @@ void gameStop(unsigned long atMs)
                           ? runtime.targetMs - runtime.toleranceMs
                           : 0;
   const uint32_t hi = runtime.targetMs + runtime.toleranceMs;
-  runtime.win = (elapsed >= lo && elapsed <= hi);
+  const bool hit = (elapsed >= lo && elapsed <= hi);
+  if (hit)
+    runtime.elapsedMs = runtime.targetMs;
+
+  runtime.win = hit;
 #ifdef TEST_INVERT_RESULT
   // Cuma buat ngetes animasi WIN tanpa harus pas target. Matiin di platformio.ini.
+  // Sengaja setelah paku waktu: layar tetap nampilin waktu asli kalau meleset.
   runtime.win = !runtime.win;
 #endif
-  if (runtime.win)
-    runtime.elapsedMs = runtime.targetMs;
 
   DBG_PRINTF("[game] stop %lu ms (target=%lu tol=%u) -> %s\n",
              static_cast<unsigned long>(elapsed),
