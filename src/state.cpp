@@ -78,6 +78,10 @@ void gameStop(unsigned long atMs)
                           : 0;
   const uint32_t hi = runtime.targetMs + runtime.toleranceMs;
   runtime.win = (elapsed >= lo && elapsed <= hi);
+#ifdef TEST_INVERT_RESULT
+  // Cuma buat ngetes animasi WIN tanpa harus pas target. Matiin di platformio.ini.
+  runtime.win = !runtime.win;
+#endif
   if (runtime.win)
     runtime.elapsedMs = runtime.targetMs;
 
