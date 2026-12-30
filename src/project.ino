@@ -1,15 +1,13 @@
 // ESP32 HUB75 P5 32x64 stopwatch game: tekan 1 = mulai, tekan 2 = berhenti,
 // tekan 3 = reset. Menang kalau berhenti di waktu target (diset dari web).
 // File ini cuma orkestrasi modul + transisi state machine.
-//
-// DFPlayer sementara nggak dipakai (dfInit/dfTick nggak dipanggil, modulnya
-// tetap ikut dikompilasi). Semua bunyi lewat buzzer.
 
 #include <Arduino.h>
 
 #include "buzzer_ctrl.h"
 #include "config.h"
 #include "debug.h"
+#include "dfplayer_ctrl.h"
 #include "display_ctrl.h"
 #include "pins.h"
 #include "state.h"
@@ -26,6 +24,7 @@ namespace
   {
     lastPhase = ResultPhase::TIME;
     buzzerPlay(BuzzPattern::STOP);
+    dfPlayIdleLoop();
   }
 
   void renderStopped(unsigned long now)
@@ -56,11 +55,15 @@ void setup()
   triggerInit();
   buzzerInit();
   displayInit();
+  dfInit();
   webServerInit();
+
+  dfPlayIdleLoop();
 }
 
 void loop()
 {
+  dfTick();
   buzzerTick();
 
   const bool trigger = triggerPressed();
@@ -73,6 +76,7 @@ void loop()
     {
       // Waktu mulai = tepi tekan tombol, bukan saat debounce selesai.
       gameStart(runtime.btnPressMs);
+      dfPlayVoice(DF_VOICE_START);
       buzzerPlay(BuzzPattern::PRESS);
     }
     break;
@@ -85,6 +89,7 @@ void loop()
     }
     else if (gameTick(now))
     {
+      dfPlayVoice(DF_VOICE_TIME_UP);
       enterStopped();
     }
     break;
